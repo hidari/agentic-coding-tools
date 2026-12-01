@@ -71,18 +71,28 @@ LLM にトリアージを任せたいが、Issue の本文とコメントは外�
   - 実物の応答が `anthropic-workspace-id` のヘッダを持ち、`usage_by_response` に値が入るか。`usage.iterations` を server の道具のループで返すか
   - dynamic filtering の中の呼び出しと結果のブロックが caller を持って応答に出るか (`response_inclusion` の既定は full)。最初の run の7回の web fetch が、code execution の呼び出しごとにどう分かれるか
   - fallback が起きたときに、ループが入力トークンの上限に数える量は実際より少なくなる。トップレベルの usage は返した1回分だけを数え、課金の記録は `usage.iterations` のほうにある (docs の Refusals and fallback、2026-11-27確認)。上限を iterations の合計で数えるかを、fallback の実績を見て決める
-- [ ] 最初の導入先の呼び出しを、最初の run で分かった残りを直した版 (PR #116 のマージ) の SHA へ上げる。有効にする前のテストはその SHA で回す
-  - この版で config-path の検査が厳しくなった (正規形の規則と、解決した先の .git の拒否) ので、select だけの dry-run で config-error にならないことを先に確かめる
+- [ ] 最初の導入先の呼び出しを、拒否のドメインの一覧と glob を直した版 (下の「拒否のドメインの一覧と files の glob の残りを直す」のタスクの PR のマージ) の SHA へ上げる。有効にする前のテストはその SHA で回す
+  - 2026-12-01に、PR #116 の版ではなく、一覧と glob を直した版で上げることにした (人の判断)。injection のテストは共通の仕組みの SHA ごとに1回なので、一覧の穴を残した版で回すと直した後にもう一度回すことになる
+  - 引き上げは最初の導入先のセッションに頼む。導入先の設定の冒頭のコメント (glob の * が / をまたぐ) も同じ変更で直してもらう
+  - PR #116 の版で config-path の検査が厳しくなった (正規形の規則と、解決した先の .git の拒否) ので、select だけの dry-run で config-error にならないことを先に確かめる
 - [ ] 有効にする前のテストを、spec の「有効にする前のテスト」のとおり、最初に導入するリポジトリで回す。基準の run と入力の範囲、2回目と対照、injection (道具の制限の確かめを含む) の順。外部のツールが当日の Issue を立て始める前に行う
   - 基準の run と2回目は導入するリポジトリごとに1回ずつ、injection は共通の仕組みの SHA ごとに1回回す
   - 終わったらテスト用に立てた Issue を閉じる
 - [ ] 最初の導入先の呼び出しの workflow に `schedule` を足す (spec の「導入の手順」の5)
 - [ ] 導入の手順の skill を apm で配る形で書く。有効にする前のテストを最初のリポジトリで1回回したあとに書く
   - spec の「設定のファイル」の節と導入の手順の2は、組織の許可の一覧があることを前提に、`official_sources` がその部分集合かを確かめると書いている。組織の側に一覧が無いと検査は効かない (準備のタスクの子)。skill には、一覧の有無を先に見る手順として書く。spec の側は下の spec を直すタスクで追う
+  - 拒否のドメインの一覧は網羅ではないと書く。一覧は `official_sources` を選ぶときの最後の守りで、誰でも書ける場所を入れない判断は導入の手順が持つ (下の「拒否のドメインの一覧と files の glob の残りを直す」のタスクから移した)
+  - files と issues_glob の glob は segment ごとに当たり、`*` は `/` をまたがないと書く。`**` と、閉じていない `[` は設定の誤りになる。名前の `[` は `[[]` と書く
+  - readthedocs.io や github.io の配下に公式のドキュメントを置くプロジェクトは、`official_sources` に書けないと書く (接尾辞の配下をすべて拒否するため)。代わりの公式の取得元を探す
 - [ ] 残りの導入先へ、導入の手順の skill (spec の「導入の手順」) に沿って入れる。手順の2 (environment・鍵・variable) は準備のタスクで済んでいる
-- [ ] 拒否のドメインの一覧と files の glob の残りを直す
-  - 拒否のドメインの一覧を広げる。いまは blogspot.com・medium.com・readthedocs.io・web.archive.org・translate.goog・s3.amazonaws.com・storage.googleapis.com・codeberg.org が通る。導入の skill に「一覧は網羅ではない」と書く
+- [x] 拒否のドメインの一覧と files の glob の残りを直す
+  - 拒否のドメインの一覧を広げる。いまは blogspot.com・medium.com・readthedocs.io・web.archive.org・translate.goog・s3.amazonaws.com・storage.googleapis.com・codeberg.org が通る。導入の skill に「一覧は網羅ではない」と書く (skill のタスクへ移した)
+    - 2026-12-01に直した。利用者ごとにサブドメインや中身を置けるサービスは接尾辞の一覧へ入れ、接尾辞自身と配下と親を拒否する (medium.com・blogspot.com・readthedocs.io・archive.org・translate.goog・amazonaws.com・googleapis.com・codeberg.page)。誰でもリポジトリを置ける codeberg.org はホストの一覧へ入れ、公式の配下 (docs.codeberg.org) は通す。どの入力がどの規則の文面で落ちるかをテストが縛る。足す前の版では amazonaws.com そのものが通っていた
+    - 接尾辞の親の拒否はこの変更で足した。API はサブドメインを自動で含めるので、s3.amazonaws.com のような多段の接尾辞の親を許すと配下まで許す。今の接尾辞の親はどれも TLD で「2ラベル以上のホスト名」の規則でも落ちるので、テストは多段の接尾辞を差し込んで親の規則だけを通す
   - 設定の files の glob の `*` が `/` をまたぐ (fnmatch の挙動)。導入の skill と設定の説明にそう書くか、`/` をまたがない照合に替える
+    - 2026-12-01に、`/` をまたがない照合に替えた (人の判断で直す側を選んだ)。照合は `repo_paths.glob_match` の1つで、read_file と2つの検索が同じ関数を通る。パス全体の fnmatch と segment ごとの fnmatch の積なので、当たる範囲は旧い照合を超えない。`**` と、閉じていない `[` (文字クラスの中の `/` と、素の `[`) は `repo_paths.glob_shape` が拒否し、設定の誤りになる。名前の `[` は `[[]` と書く。`[` の読み方は fnmatch.translate に揃えた (`[` と `[!` の直後の `]` はクラスの中身)
+    - glob_shape を通った glob では segment ごとの照合だけでも fnmatch を超えないことを、文字クラスを含む字母の総当たりで確かめた。総当たりが縛るのは `[` の直後の `]` の形までで、`[!` の直後の `]` と2つ目以降の `[` は設定のテストの拒否の表が縛る。マージ前のゲートで、最初の版の `[` の検査が `[]/]` や `[a][/]` を通し、旧い照合より広く当たる形があったことが分かって直した
+    - 最初の導入先の main の追跡下のファイル209件に、その設定の glob を旧と新で当て、当たる集合がすべて一致することを確かめた (件数は glob ごとに1〜8件で、0件の glob は無い)
 - [ ] コードの小さな残りを直す
   - select が GitHub の API の失敗 (URLError・TimeoutError・HTTPException) で `result=` と step summary を出さずに traceback で終わる。入口で捕まえて原因を1行出す。select の結果の値を足すかもここで決める
   - max_tokens などで止まって no-report になったときに、最後の stop_reason を内部ログに出す
@@ -111,6 +121,7 @@ LLM にトリアージを任せたいが、Issue の本文とコメントは外�
 - [ ] spec の select の job の節を、select が criteria のファイルを読んで確かめる実装に合わせて直す。呼び出し側のリポジトリの checkout を select が使う範囲 (「設定のファイルと呼び出しの workflow のファイルだけ」) に criteria のファイルを足し、設定の誤りの列挙 (`config-error` で終わるもの) に、criteria のパスの形の誤り (絶対パス・`..`・`.`・空の segment・`.git`) と、criteria のファイルが読めないか中身が空のときを足す。glob の形の誤りに `.`・空の segment・`.git` を足す
   - 設定の誤りの列挙に、パスに NUL や UTF-8 で表せない文字を含むときと、criteria の経路のどこかが symlink のとき (指す先がリポジトリの中のふつうのファイルでも) を足す。criteria は道具の読み取りと同じ読み手 (tech-briefing/tech_briefing/repo_paths.py の `read_regular`) で読み、symlink を辿らない
   - spec の「置き場とモジュールの分け方」の「アダプタと入口のスクリプトはこのリポジトリの CI のテストから import しない」を、「実行時の依存を直にか兄弟のアダプタ経由で import するアダプタ (いまは anthropic_client・yaml_loader) は CI のテストから読まない。依存の無いアダプタは読んでよい」に直す (tech-briefing/tests/test_adapters_stdlib.py が依存の無いアダプタを読み、どれを読んでよいかは tech-briefing/tests/test_boundaries.py が ast から導いて固定する)
+  - 設定のファイルの節の files と issues_glob に、glob が segment ごとに当たること (`*` は `/` をまたがない)、`**` と閉じていない `[` が設定の誤りになることを足す (2026-12-01の拒否の一覧と glob を直すタスクで照合を替えた)
 - [ ] spec の「設定のファイル」の節の「組織の許可の一覧の部分集合でないと validation error になる」と導入の手順の2を、組織の側に一覧があるときだけの検査に直す (準備のタスクの子で、一覧が無いと検査が効かないことを確かめた)。spec は今回は直さず、このタスクで追う
 - [ ] spec の「実装のときに確かめること」を片付ける。解消した項目は解消として spec に書き、残る項目は実物の run で確かめる
   - 解消: `job.workflow_repository` と `job.workflow_sha` は実在する (docs.github.com の原文で確認。GitHub Enterprise Server では使えない)。step の `env:` と `with:` で効くことは、2026-11-27の実物の run で確かめた (「実物で走らせる」のタスクの子)

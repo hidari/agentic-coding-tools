@@ -4,7 +4,6 @@
 コードと設定が決める。引数は形を検証し、道具の結果はすべて信頼できない文章として扱わせる。
 """
 
-import fnmatch
 import json
 import os
 import re
@@ -290,7 +289,7 @@ class ToolBox:
         path = _nonempty(path, "path")
         # 形の誤りは files の照合より先に、形の規則の文面で返す (「files に無い」と取り違えさせない)
         self._check_rel(path)
-        if not any(fnmatch.fnmatchcase(path, r.glob) for r in self._config.files):
+        if not any(repo_paths.glob_match(path, r.glob) for r in self._config.files):
             raise _ToolError(f"設定の files に無いファイルは読めません: {path}")
         return self._open_regular(path)
 
@@ -307,7 +306,7 @@ class ToolBox:
                     continue
                 full = Path(dirpath, name)
                 rel = full.relative_to(self._root).as_posix()
-                if not any(fnmatch.fnmatchcase(rel, g) for g in globs):
+                if not any(repo_paths.glob_match(rel, g) for g in globs):
                     continue
                 # os.walk は symlink のディレクトリへは降りないが、symlink のファイルは filenames に出る
                 try:
