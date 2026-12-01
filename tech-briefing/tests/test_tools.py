@@ -41,12 +41,6 @@ from tech_briefing.tools import (  # noqa: E402
 LIMIT = 100_000
 # * は / をまたがないので、「全部を許す」設定は置いたファイルの深さまで段を並べる
 EVERY_DEPTH = (FileRule("*", True), FileRule("*/*", True), FileRule("*/*/*", True))
-NPM = "https://registry.npmjs.org/"
-
-
-def npm(name):
-    # npm は版の文書だけを /latest で取る (packument の全体は大きいパッケージで取得の上限を超える)
-    return f"{NPM}{name}/latest"
 CRATES = "https://crates.io/api/v1/crates/"
 PYPI = "https://pypi.org/pypi/"
 OSV = "https://api.osv.dev/v1/vulns/"
@@ -54,6 +48,10 @@ RELEASES = "https://api.github.com/repos/"
 # 漏洩検査のメールアドレスの規則は user@host の literal に当たるので、@ を分けて組み立てる
 AT = "@"
 FIXED_HOSTS = {"api.osv.dev", "registry.npmjs.org", "crates.io", "pypi.org", "api.github.com"}
+
+
+def npm(name):
+    return f"https://registry.npmjs.org/{name}/latest"
 
 
 def config(files=None, issues_glob=None, registries=("npm", "crates", "pypi"), sources=("docs.example.org",)):
@@ -453,6 +451,8 @@ class ReleaseNotes(unittest.TestCase):
             "https://github.com/o/r",
             "git://github.com/o/r.git",
             "https://github.com/o/r/",
+            # 末尾の / を先に落としてから .git を落とす順序を見る
+            "https://github.com/o/r.git/",
         )
         for repo in accepted:
             with self.subTest(repo=repo):

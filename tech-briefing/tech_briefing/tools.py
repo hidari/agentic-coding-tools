@@ -46,8 +46,8 @@ _VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}")
 # repository の欄は作者が書ける。github.com の owner/repo の2つの segment だけを、1つの正規表現で切り出し、
 # 各 segment の形は wire.is_repo_segment で見る (GitHub の API の URL を組む側と同じ規則にする)
 # (urlsplit はタブや改行を黙って落とす (Python 3.15.0、2026-11-24 確認) ので使わない)
-# 受ける形は実物の registry に現れたもの (tests/real_contract.py の標本、2026-12-01)。git:// は読み取りだけの
-# プロトコルの URL で、ホストが github.com に固定されるので owner/repo を同じ規則で切り出してよい
+# git:// は実物の registry に現れた形 (tests/real_contract.py の標本、2026-12-01)。読み取りだけのプロトコルの URL で、
+# ホストが github.com に固定されるので owner/repo を同じ規則で切り出してよい
 _REPO_FORMS = (
     re.compile(r"https://github\.com/(?P<owner>[^/]+)/(?P<repo>[^/]+)"),
     re.compile(r"git://github\.com/(?P<owner>[^/]+)/(?P<repo>[^/]+)"),

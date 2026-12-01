@@ -33,7 +33,8 @@ class UrllibFetcher:
         except FetchError:
             raise
         except urllib.error.HTTPError as e:
-            # HTTPError は応答の本文の一時ファイルを持つので、捨てる前に閉じる (閉じないと ResourceWarning が出る)
+            # HTTPError は応答の本文の一時ファイルを持つので、捨てる前に閉じる (閉じないと ResourceWarning が出る。
+            # Python 3.15.0、2026-11-25 確認)
             e.close()
             raise FetchError(f"HTTP {e.code}", e.code) from None
         except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:

@@ -5,7 +5,7 @@
 
     PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v real_contract
 
-GitHub の API は認証なしで1時間に60回の枠を IP ごとに持つ。GitHubReleases は1回の実行で2回使うので、
+GitHub の API は認証なしで1時間に60回の枠を IP ごとに持つ。GitHubReleases は1回の実行で最大3回 (リリースノートに1〜2回、改名に1回) 使うので、
 変異を当てるときは GitHub を叩かない class だけを名指しして回す。
 """
 
@@ -51,7 +51,7 @@ class Advisories(unittest.TestCase):
 
 
 class GitHubReleases(unittest.TestCase):
-    """認証なしの枠を使う。1回の実行で、リリースノートの取得に1回、改名したリポジトリに1回だけ使う。"""
+    """認証なしの枠を使う。1回の実行で、リリースノートの取得に1〜2回 (v 付きのタグと素のタグ)、改名したリポジトリに1回使う。"""
 
     def _core(self):
         # /rate_limit の読み取りは枠を消費しない (2026-12-01、前後の used で確かめた)

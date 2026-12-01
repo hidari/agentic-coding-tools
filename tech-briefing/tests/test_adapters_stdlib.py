@@ -1,7 +1,7 @@
-"""標準ライブラリだけで書いたアダプタ (http_common・github_api・fetcher) の、token と取得先を守る検査。
+"""標準ライブラリだけで書いたアダプタの、token と取得先を守る検査。
 
-読むのは依存の無いアダプタだけで、依存のあるもの (anthropic_client・yaml_loader) は読まない (CI のテストに
-依存を増やさないため)。どのアダプタを読んでよいかは test_boundaries が ast から導いて固定する。
+読むのは依存の無いアダプタだけで、依存のあるものは読まない (CI のテストに依存を増やさないため)。
+どのアダプタを読んでよいかは test_boundaries が ast から導いて固定する。
 送信の口 (`_opener`) を記録係に差し替え、通信はしない。
 """
 
@@ -110,8 +110,7 @@ class Redirects(unittest.TestCase):
 
 class GitHubRestGuards(unittest.TestCase):
     def setUp(self):
-        self.gh = github_api
-        self.rest = self.gh.GitHubRest(TOKEN, "o/r")
+        self.rest = github_api.GitHubRest(TOKEN, "o/r")
         self.recorder = Recorder()
         self.rest._opener = self.recorder
 
@@ -119,7 +118,7 @@ class GitHubRestGuards(unittest.TestCase):
         for token in ("", None):
             with self.subTest(token=token):
                 with self.assertRaises(ValueError):
-                    self.gh.GitHubRest(token, "o/r")
+                    github_api.GitHubRest(token, "o/r")
 
     def test_does_not_send_outside_api_root(self):
         for url in (
@@ -139,8 +138,8 @@ class GitHubRestGuards(unittest.TestCase):
         sent = headers_of(req)
         self.assertEqual(sent["authorization"], f"Bearer {TOKEN}")
         self.assertIn("user-agent", sent)
-        self.assertEqual(timeout, self.gh.GITHUB_TIMEOUT_SECONDS)
-        self.assertEqual(self.recorder.responses[0].read_limits, [self.gh.MAX_PAGE_BYTES + 1])
+        self.assertEqual(timeout, github_api.GITHUB_TIMEOUT_SECONDS)
+        self.assertEqual(self.recorder.responses[0].read_limits, [github_api.MAX_PAGE_BYTES + 1])
 
     def test_http_error_becomes_fetch_error_with_status_and_is_closed(self):
         self.recorder.open, raised = raising_http_error(404)
@@ -152,8 +151,7 @@ class GitHubRestGuards(unittest.TestCase):
 
 class FetcherGuards(unittest.TestCase):
     def setUp(self):
-        self.fe = fetcher
-        self.fetcher = self.fe.UrllibFetcher()
+        self.fetcher = fetcher.UrllibFetcher()
         self.recorder = Recorder(b'{"ok": true}')
         self.fetcher._opener = self.recorder
 
@@ -175,8 +173,8 @@ class FetcherGuards(unittest.TestCase):
         self.assertEqual(req.unredirected_hdrs, {})
         # 対照: header の集め方は働いている
         self.assertIn("user-agent", sent)
-        self.assertEqual(timeout, self.fe.FETCH_TIMEOUT_SECONDS)
-        self.assertEqual(self.recorder.responses[0].read_limits, [self.fe.MAX_BYTES + 1])
+        self.assertEqual(timeout, fetcher.FETCH_TIMEOUT_SECONDS)
+        self.assertEqual(self.recorder.responses[0].read_limits, [fetcher.MAX_BYTES + 1])
 
     def test_http_error_becomes_fetch_error_with_status_and_is_closed(self):
         self.recorder.open, raised = raising_http_error(404)

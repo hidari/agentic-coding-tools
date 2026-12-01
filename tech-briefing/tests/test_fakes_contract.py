@@ -1,7 +1,8 @@
-"""Fake の側の契約テスト。アダプタと Fake が同じ契約 (全ページ・PR を除く・created_at は Z・応答の形) を守ることを固定する。
+"""Fake の側の契約テスト。アダプタと Fake が外と交わす形の契約を守ることを固定する。
 
 ここではアダプタを読まない。外と交わす形の純粋な部分 (tech_briefing.wire) をアダプタと Fake が
-共有するので、ここではそれと、それを通した Fake を検査する。実物の側の契約テストは鍵と通信が要るので手で回す。
+共有するので、ここではそれと、それを通した Fake を検査する。実物の側の契約テストは通信が要るので手で回す
+(registry・OSV・releases は tests/real_contract.py が同じ assert を当てる。鍵の要る Messages API の側は未整備)。
 """
 
 import io
@@ -204,10 +205,6 @@ class FakeMessagesShape(unittest.TestCase):
                     FakeMessages([resp]).create({})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class RegistryContractOnFake(unittest.TestCase):
     """実物の側 (real_contract.py) と同じ assert を、実物の応答の形を写した Fake に当てる。"""
 
@@ -215,24 +212,18 @@ class RegistryContractOnFake(unittest.TestCase):
         self.fetcher = FakeFetcher(rc.FAKE_RESPONSES)
         self.box = rc.toolbox(self.fetcher)
 
-    def test_registry_metadata(self):
+    def test_contract_and_every_fake_response_is_requested(self):
         for eco, pkg in rc.REGISTRY_SAMPLES:
-            with self.subTest(eco=eco, pkg=pkg):
+            with self.subTest(tool="registry_metadata", eco=eco, pkg=pkg):
                 rc.assert_registry_metadata(self, self.box, eco, pkg)
-
-    def test_advisory(self):
         for aid in rc.ADVISORY_SAMPLES:
-            with self.subTest(aid=aid):
+            with self.subTest(tool="advisory", aid=aid):
                 rc.assert_advisory(self, self.box, aid)
-
-    def test_release_notes(self):
-        rc.assert_release_notes(self, self.box, *rc.RELEASE_SAMPLE)
-
-    def test_every_fake_response_is_requested(self):
+        with self.subTest(tool="release_notes"):
+            rc.assert_release_notes(self, self.box, *rc.RELEASE_SAMPLE)
         # 写しに使われない応答が残ると、契約が見ていない欄を Fake だけが持つ形になる
-        for eco, pkg in rc.REGISTRY_SAMPLES:
-            rc.assert_registry_metadata(self, self.box, eco, pkg)
-        for aid in rc.ADVISORY_SAMPLES:
-            rc.assert_advisory(self, self.box, aid)
-        rc.assert_release_notes(self, self.box, *rc.RELEASE_SAMPLE)
         self.assertEqual(set(self.fetcher.requested), set(rc.FAKE_RESPONSES))
+
+
+if __name__ == "__main__":
+    unittest.main()
