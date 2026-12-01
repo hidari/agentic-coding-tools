@@ -20,7 +20,7 @@ LLM にトリアージを任せたいが、Issue の本文とコメントは外�
 - [x] 実装プラン (`ISSUE-113-plan.md`) を書く
 - [x] 決まった処理 (select の判定、設定と呼び出し側の検査、入力の絞り込みと置き換え、道具の許可、本文の整形と無害化、失敗の終わり方、ループの上限) と reusable workflow を実装し、ユニットテストと配線のテストで固定する
 
-人の手や外部への通信が要る残り。実装はユニットテストと Fake の契約テストと配線のテストまでで、実物では2026-11-27に最初の導入先で dry-run を2回 (select だけの1回と、テスト用の Issue で triage まで通した1回) 走らせ、2026-12-01に有効にする前のテストを回した (結果は「実物で走らせる」「直したことを実物で確かめる」「有効にする前のテストを、…回す」の各タスクの子)。
+人の手や外部への通信が要る残り。実装はユニットテストと Fake の契約テストと配線のテストまでで、実物では2026-11-27に最初の導入先で dry-run を2回 (select だけの1回と、テスト用の Issue で triage まで通した1回) 走らせ、2026-12-01に有効にする前のテストと、鍵の要らない取得先の契約テストの実物の側を回した (結果は「実物で走らせる」「直したことを実物で確かめる」「有効にする前のテストを、…回す」「契約テストの実物の側を手で回す」の各タスクの子)。
 
 - [x] 準備: 技術情報のトリアージ用の専用のワークスペースを Console に作って月の支出上限を掛け、リポジトリ専用の鍵を発行する。GitHub 側に environment `tech-briefing`、鍵、variable を作る。組織の web search / web fetch の許可の一覧が `official_sources` を含むことを確かめる
   - 2026-11-27に済ませた。専用のワークスペースに月の支出上限 (まず$30) を掛け、鍵はサービスアカウント1つの下にリポジトリごとに1本ずつ発行した (導入予定の3つ分)。どの鍵も Messages API に200を返し、応答ヘッダの `anthropic-workspace-id` は3本とも同じで、Admin API の読み取りには401を返した
@@ -28,15 +28,27 @@ LLM にトリアージを任せたいが、Issue の本文とコメントは外�
   - 組織の許可の一覧: 最初の導入先の `official_sources` を `allowed_domains` に入れた web search と web fetch の要求が200で通った。対照として、どこにも登録していないドメインを足した要求も200で通ったので、組織の側に許可の一覧は設定されていない (docs の Server tools の Domain filtering の節は、部分集合の検査を組織の側に制限があるときのこととして書いている)。組織の一覧は今は置かない (人の判断。置くと組織の他の利用の web の道具も縛られ、導入先ごとの `official_sources` を足し続ける手間が増える)
   - [x] 鍵を発行する前に、入口の3本の script を `uv lock --script` で lock し、間接の依存を hash まで固定する。隣の `<script>.lock` を追跡下に置き、workflow は `uv run --locked --script` で起動する。`--locked` を外すと uv は PEP 723 と食い違う lock を黙って書き換えて走り、lock が無くても作らずに走る。`--locked` は lock が無いとき (rc 2) と、依存・requires-python・前へずらした exclude-newer が食い違うとき (rc 1) に止める。exclude-newer を後ろへずらした食い違いは止めずに lock のまま入れる (どれも uv 0.13.4 で確かめた)。lock が追跡下にあって PEP 723 と食い違わないことは `test_boundaries.py` の `ScriptLock` が固定する
 - [ ] 契約テストの実物の側を手で回す。対象は Messages API、GitHub の API、取得先の registry と OSV。次を実物で確かめる
-  - registry の欄の名前 (npm の `dist-tags.latest`、crates の `max_stable_version`、PyPI の `project_urls`) は記憶で書いたもので、実物で確かめていない
-  - OSV を CVE で引いたとき、alias にしか無い記録が 404 になるかもしれない (未確認)
+  - 解消 (下の2026-12-01の子): registry の欄の名前 (npm の `dist-tags.latest`、crates の `max_stable_version`、PyPI の `project_urls`) は記憶で書いたもので、実物で確かめていない
+  - 残り (下の2026-12-01の子): OSV を CVE で引いたとき、alias にしか無い記録が 404 になるかもしれない (未確認)
   - 信頼できない区切りの中で `<` をエスケープすると LLM の読みが変わるか、`pause_turn` の後に assistant が続く形を API が受けるか、usage の null を API が返すか
-  - registry の repository の欄の実際の形。`git+ssh` や `git://`、`github:` の短縮形、末尾の `/` は配布元のリポジトリを判定できず、release notes を引けない
-  - PyPI で正規化していない名前を引いたときと、改名したリポジトリの releases を引いたときの redirect。fetcher は redirect を拒否するので、どちらも取得の失敗になる
-  - api.github.com を認証なしで引くときの rate limit に、1回の triage の道具の呼び出しが収まるか
-  - npm の registry を packument の全体で取っている (tech-briefing/tech_briefing/tools.py の `ToolBox._fetch_registry`)。`/latest` の経路 (scoped package の `%2F` を含む) を実物で確かめてから、`dist-tags.latest` と `repository` だけを取る形へ替える
+  - 一部解消 (下の2026-12-01の子。`git://` と末尾の `/` は受けるように直した。`git+ssh` と `github:` の短縮形は今も判定できないが、標本に0件): registry の repository の欄の実際の形。`git+ssh` や `git://`、`github:` の短縮形、末尾の `/` は配布元のリポジトリを判定できず、release notes を引けない
+  - 一部解消 (下の2026-12-01の子。PyPI の正規化していない名前は redirect にならず200で引けた。改名したリポジトリは301で取得の失敗になり、限界として受け入れた): PyPI で正規化していない名前を引いたときと、改名したリポジトリの releases を引いたときの redirect。fetcher は redirect を拒否するので、どちらも取得の失敗になる
+  - 残り (下の2026-12-01の子): api.github.com を認証なしで引くときの rate limit に、1回の triage の道具の呼び出しが収まるか
+  - 解消 (下の2026-12-01の子): npm の registry を packument の全体で取っている (tech-briefing/tech_briefing/tools.py の `ToolBox._fetch_registry`)。`/latest` の経路 (scoped package の `%2F` を含む) を実物で確かめてから、`dist-tags.latest` と `repository` だけを取る形へ替える
   - anthropic のアダプタの「stderr に例外の型と状態コードだけを出し、本文を出さない」守り (tech-briefing/adapters/anthropic_client.py の `SdkMessages.create`) を固定するテストが無い。依存のあるアダプタなので CI のテストからは読まない。実物の契約テストで、失敗の応答のときに本文が stderr に出ないことを見る
     - 2026-11-27に、ロックした版の SDK に偽のトランスポートで400を返させた書き捨ての smoke で、stderr に本文が出ないことを確かめた (対照として、例外の文には本文が入っていた)。実物の API の失敗の応答では、まだ確かめていない
+  - 2026-12-01に、鍵の要らない取得先 (registry・OSV・GitHub の releases) の分を片付けた。契約の assert は tech-briefing/tests/registry_contract.py に置き、Fake の側は test_fakes_contract.py の `RegistryContractOnFake` が CI で、実物の側は tech-briefing/tests/real_contract.py を手で回して同じ assert を当てる。real_contract.py は名前が test_ で始まらないので CI の runner は拾わない (manifest に0件)。回し方と GitHub の枠の使い方はファイルの docstring が持つ
+    - 走ったテストの ID の集合 (6件、すべて ok): `real_contract.Registries.test_registry_metadata`・`real_contract.Registries.test_pypi_accepts_a_name_that_is_not_normalized`・`real_contract.Advisories.test_advisory`・`real_contract.Advisories.test_unknown_advisory_is_an_error_string_for_the_model`・`real_contract.GitHubReleases.test_release_notes`・`real_contract.GitHubReleases.test_renamed_repository_is_a_refused_redirect`
+    - registry の欄の名前: crates の `crate.max_stable_version` と `crate.repository`、PyPI の `info.version` と `info.project_urls` は実物のとおりだった。npm は `/latest` の経路へ替えた (下の npm の子) ので、`dist-tags.latest` ではなく版の文書の `version` と `repository` を読む
+    - npm の `/latest` と scoped の `%2F`: `/latest` の経路は、scoped の名前を `%2F` に符号化しても `/` のままでも引けた。packument の全体は react で約7MB、@types/node で約11MB、typescript で約16MB あり、当時の取得の天井 (5MB) を超えて失敗していた (実物の赤)。`/latest` の経路へ替えた
+    - PyPI の JSON は全部の版を含み、sqlalchemy で約6MB あって天井の5MB を超えた (実物の赤)。取得の天井を16MB へ上げた (人の判断。ecosystem ごとの天井にすると Fetcher の protocol が変わるので採らなかった)
+    - repository の欄の形: よく知られた公開パッケージ60件 (npm 30、crates 15、PyPI 15) の標本で数えた。npm は `git+https://github.com/` が26件、`https://github.com/` が3件、`git://github.com/` が1件。crates は15件とも `https://github.com/`。PyPI は15件とも `https://github.com/` で、うち2件は末尾に `/` が付き、1件は配布元を `github` という鍵に置いていた。`git+ssh` と `github:` の短縮形は標本に0件だった。直す前は `git://`・末尾の `/`・`github` の鍵の4件で配布元を判定できなかった (実物の赤)。この3つの形を受けるように直し、直した後は60件とも判定できた。値を総なめにすると funding の鍵が持つ sponsors のページを配布元と取り違えるので、PyPI は鍵の一覧で引く形を保った
+    - OSV を CVE で引いたとき: 試した CVE (2件。real_contract.py の標本はそのうち1件) は、どちらも alias ではなく CVE の ID の記録として返り、404 にならなかった。alias にしか無い CVE の実例は見つけていない (未回答。見つけたら real_contract.py に標本を足す)
+    - PyPI の正規化していない名前: `Requests` と `python_dateutil` は redirect にならずに200で引けた
+    - 改名したリポジトリ: 旧い名前 (facebook/react) の releases は301を返し、fetcher は追わずに取得の失敗になる。今の npm の repository の欄は新しい名前を指していた。欄が旧い名前のままのパッケージはリリースノートを引けない (限界として受け入れ、テストで固定した)
+    - 認証なしの rate limit: api.github.com は IP ごとに1時間に60回。`/rate_limit` の読み取りは枠を消費しない。release_notes の1回の呼び出しは最大2回 (`v` 付きのタグと素のタグ) を使う。最初の導入先の2回の run では release_notes は呼ばれていない。1回の triage の上限はループの往復の上限で決まり、60回に収まるかは run の実績を見てから決める (未回答)。GitHub-hosted の runner の外向きの IP が他の利用者と共有されるなら、実際の残りはもっと少ない (推測)
+    - 実物の契約の各 pin に、欄の名前や経路を1か所変える変異を14種当て、どれも狙った標本が狙った理由で赤になった (aliases の欄の変異は、最初は id の一致で素通りしたので、aliases が空でないことを契約に足してから赤を確かめた)
+    - 残り: 鍵の要らない問いでは、alias にしか無い CVE の実例と、認証なしの枠に1回の triage が収まるか (どちらも上の子)。鍵が要る問い (鍵の置き場を決めてから回す): `<` のエスケープで LLM の読みが変わるか、`pause_turn` の後に assistant が続く形を API が受けるか、usage の null を API が返すか、失敗の応答の本文が stderr に出ないこと (anthropic のアダプタ)
 - [ ] 入口のスクリプトとアダプタを実物で走らせる。select だけの dry-run から始め、続けて triage と post に進む。`gh` と GitHub の API を呼ぶ経路は live smoke で通す。次を実物の run で確かめる
   - `job.workflow_repository` と `job.workflow_sha` が step の `env:` と `with:` で効くか、`inputs.config-path` のようなハイフン付きの名前をドットで読めるか
   - select は開いている Issue の全ページを本文ごと取る (tech-briefing/adapters/github_api.py の `GitHubRest.open_issues`)。開いたままの Issue の件数の実績を見てから、絞り込み (タイトルの検索や作者の指定) を設計で決める
@@ -131,8 +143,8 @@ LLM にトリアージを任せたいが、Issue の本文とコメントは外�
   - 投稿先の鍵 `"issue_number"` が tech-briefing/tech_briefing/selection.py:84・tech-briefing/bin/run_select.py:48・tech-briefing/bin/run_post.py:30 に literal で3回ある (job の間の約束)。constants の定数か、selection の「番号だけの入力」を作る関数に寄せる
   - tech-briefing/tests/test_tools.py の `CostLimits.test_server_tool_limits_are_the_provisional_values` と `ServerTools.test_shape` が費用の上限の仮の値を二重に literal で固定している。片方に寄せる (pin は減らない)
   - tech-briefing/tests/test_render.py:399-402 の `PlanPostTest.test_other_results_are_internal_error` は、412-414行の対照のループに含まれる。消す
-  - tech-briefing/tests/test_adapters_stdlib.py:91・138 の `self.gh` / `self.fe` は import した module の別名で、別の実体に見える。module を直に使う
-  - tech-briefing/tests/test_adapters_stdlib.py の module の docstring が、ast から導いて固定しているアダプタの名前を literal で再掲している。tech-briefing/adapters/__init__.py と同じく参照だけにする
+  - 2026-12-01に直した: tech-briefing/tests/test_adapters_stdlib.py の `self.gh` / `self.fe` は import した module の別名で、別の実体に見える。module を直に使う
+  - 2026-12-01に直した: tech-briefing/tests/test_adapters_stdlib.py の module の docstring が、ast から導いて固定しているアダプタの名前を literal で再掲している。tech-briefing/adapters/__init__.py と同じく参照だけにする
   - tech-briefing/tests/test_boundaries.py の `dependent_modules` は `RUNTIME_DEPS` に載った名前しか知らず、依存の無いアダプタに `RUNTIME_DEPS` の外の第三者の import が足されても静的には止まらない (CI で赤になるのは、そのアダプタをテストが import し、かつ runner の素の python3 にそのパッケージが無いときだけ)。`dynamic_imports` と `yaml_uses` は `sys.modules[...]` 経由の形を拾わない
   - tech-briefing/tech_briefing/caller_check.py:10-14 の `CALLER_WITH_KEYS`・`CALLER_SECRETS`・`CALLER_PERMISSIONS` が、tech-briefing/tech_briefing/workflow_def.py の `workflow()` の workflow_call の inputs・secrets と job の権限の写しで、両者を突き合わせるテストが無い (input を足すと test_workflow_def の literal の1件だけが赤になり、そこを直すと caller_check とのずれは誰も捕まえない)。`CALLER_WITH_KEYS` と `CALLER_SECRETS` は workflow_def から導く。`CALLER_PERMISSIONS` は権限の天井なので literal のまま残し (導くと呼ばれる側の権限が増えたときに天井が黙って広がる)、job の権限の scope ごとの最大と一致することをテストで固定する
   - 同じ caller_check.py の89行と97行のエラーの文が `CALLER_PERMISSIONS` と `CALLER_SECRETS` の値を literal で再掲している。101行は `CALLER_WITH_KEYS` から文を組んでいる。3つの文の作り方を揃え、集合から組む
@@ -152,7 +164,7 @@ LLM にトリアージを任せたいが、Issue の本文とコメントは外�
   - 残り: web_fetch が許可したドメインからほかのドメインへのリダイレクトを追うか。実装は `allowed_domains` に `official_sources` をそのまま渡すだけで、件数を絞る処理も上限の扱いも持たない (tech-briefing/tech_briefing/tools.py の `ToolBox.server_tools`)。リダイレクトと件数の上限は docs か実物で確かめる
   - 解消: `submit_report` は strict の client tool にし (tech-briefing/tech_briefing/tools.py の `_tool`)、server tool と prompt caching を同じ要求に入れ、`output_config` は `effort` だけで `format` を使わない (どちらも tech-briefing/tech_briefing/triage.py の `build_params`)。この形を API は400にせず受けた (2026-11-27の実物の run、「実物で走らせる」のタスクの子)
   - web search と `output_config.format` を同じ要求に入れると400になるかの問いは、format を使わない設計にしたので確かめない
-  - 方法は決定、実物での確かめが残る: advisory は OSV の `/v1/vulns/<ID>` を引き (tech-briefing/tech_briefing/tools.py の `ToolBox._advisory`)、リリースノートは GitHub の REST の releases を `Authorization` を付けずに引く (tools.py の `ToolBox._release_notes`)。GHSA / CVE / RUSTSEC を実際に引けるか、認証なしで回せるかは上の実物の契約テストで確かめる
+  - 解消 (認証なしの枠に収まるかは「契約テストの実物の側を手で回す」のタスクの子で未回答): 2026-12-01に tests/real_contract.py で GHSA・CVE・RUSTSEC を OSV から引け、releases を認証なしで引けた。advisory は OSV の `/v1/vulns/<ID>` を引き (tech-briefing/tech_briefing/tools.py の `ToolBox._advisory`)、リリースノートは GitHub の REST の releases を `Authorization` を付けずに引く (tools.py の `ToolBox._release_notes`)
   - 残り: web search の dynamic filtering を持つ最新の版の名前。実装は `web_search_20260209` を使っている (tech-briefing/tech_briefing/constants.py の `WEB_SEARCH_TOOL`) が、それが最新かどうかは docs で確かめる
 
 ## 関連
