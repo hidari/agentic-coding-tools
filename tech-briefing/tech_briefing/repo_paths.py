@@ -5,6 +5,7 @@
 symlink を通すずれが生まれるため。エラーの文面は呼び出し側 (設定の誤りか、LLM へ返す道具の誤りか) が決める。
 """
 
+import fnmatch
 import os
 import stat
 from pathlib import Path
@@ -14,10 +15,13 @@ UNREPRESENTABLE = "unrepresentable"
 OUTSIDE = "outside"
 NON_CANONICAL = "non-canonical"
 GIT = "git"
+# glob_shape が glob にだけ足す理由
+RECURSIVE = "recursive"
+UNCLOSED_CLASS = "unclosed-class"
 
 
 class PathShapeError(ValueError):
-    """正規形の相対パスではない。reason は上の4つの値のどれか。"""
+    """正規形の相対パスではない。reason は上の定数のどれか。"""
 
     def __init__(self, reason: str, value: str):
         super().__init__(f"{reason}: {value!r}")
@@ -53,6 +57,62 @@ def canonical_parts(value: str) -> tuple[str, ...]:
     if any(is_git_name(p) for p in parts):
         raise PathShapeError(GIT, value)
     return tuple(parts)
+
+
+def _unclosed_class(part: str) -> bool:
+    """segment の中に、閉じない [ があるか。読み方は fnmatch.translate に揃える。"""
+    # translate は [ と [! の直後の ] をクラスの中身として読む。閉じた位置の次から先を読み続ける
+    i = 0
+    while i < len(part):
+        if part[i] != "[":
+            i += 1
+            continue
+        j = i + 1
+        if part[j:j + 1] == "!":
+            j += 1
+        if part[j:j + 1] == "]":
+            j += 1
+        j = part.find("]", j)
+        if j < 0:
+            return True
+        i = j + 1
+    return False
+
+
+def glob_shape(glob: str) -> tuple[str, ...]:
+    """files と issues_glob の glob を canonical_parts の規則に加えて検査し、component に分けて返す。
+
+    照合 (glob_match) は segment ごとなので、segment をまたぐ書き方を拒否する。** は segment の中では * と同じになり、
+    書いた人が意図した任意の深さには当たらない。閉じない [ は文字クラスの中に / を書いた形で、区切りで割れて別の意味になる。
+    名前の [ は [[] と書く。素の [ は設定の誤りになる。
+    """
+    parts = canonical_parts(glob)
+    for part in parts:
+        if "**" in part:
+            raise PathShapeError(RECURSIVE, glob)
+        if _unclosed_class(part):
+            raise PathShapeError(UNCLOSED_CLASS, glob)
+    return parts
+
+
+def _segments_match(rel: str, glob: str) -> bool:
+    rel_parts = rel.split("/")
+    glob_parts = glob.split("/")
+    return len(rel_parts) == len(glob_parts) and all(
+        fnmatch.fnmatchcase(r, g) for r, g in zip(rel_parts, glob_parts)
+    )
+
+
+def glob_match(rel: str, glob: str) -> bool:
+    """正規形の相対パス rel が glob に当たるか。
+
+    fnmatch をパス全体に当てると * が / をまたぎ、docs/* が docs の下のすべての深さに当たる。設定の files は
+    LLM が読めるファイルの境界なので、書いた段より深いファイルへ黙って広がらないよう、segment ごとにも当てる。
+    パス全体の fnmatch との積にするので、glob_shape に抜けがあっても当たる範囲は fnmatch を超えない。
+    glob_shape を通った glob では segment ごとの照合だけでも fnmatch を超えないことを
+    tests/test_tools.py の GlobMatchOnlyNarrows が縛る。
+    """
+    return fnmatch.fnmatchcase(rel, glob) and _segments_match(rel, glob)
 
 
 def read_regular(root: Path, rel: str, errors: str = "strict") -> str:

@@ -59,11 +59,11 @@ def _domain(value: object) -> str:
     if all(label.isdigit() for label in labels):
         raise ConfigError(f"official_sources に IP アドレスは指定できません: {value!r}")
     # サブドメインは自動で含まれる (2026-11-24 確認)。許可すると配下すべてが通るので、
-    # 拒否ホストそのもの・その親・拒否接尾辞とその配下を拒否する
+    # 拒否ホストそのもの・その親・拒否接尾辞とその配下と親を拒否する
     if host in DENY_HOSTS or any(d.endswith("." + host) for d in DENY_HOSTS):
         raise ConfigError(f"official_sources に誰でも書き込める場所は指定できません: {value!r}")
-    if any(host == s or host.endswith("." + s) for s in DENY_SUFFIXES):
-        raise ConfigError(f"official_sources にホスティングサービスの領域は指定できません: {value!r}")
+    if any(host == s or host.endswith("." + s) or s.endswith("." + host) for s in DENY_SUFFIXES):
+        raise ConfigError(f"official_sources に第三者が中身を置けるサービスの領域は指定できません: {value!r}")
     return host
 
 
@@ -72,23 +72,29 @@ _PATH_MESSAGES = {
     repo_paths.OUTSIDE: "{name} はリポジトリの外を指せません (絶対パスと .. は不可): {value!r}",
     repo_paths.NON_CANONICAL: "{name} に . や空の segment は使えません: {value!r}",
     repo_paths.GIT: "{name} に .git は使えません: {value!r}",
+    repo_paths.RECURSIVE: "{name} に ** は使えません (* は / をまたがず、段ごとに当たります): {value!r}",
+    repo_paths.UNCLOSED_CLASS: "{name} に閉じていない [ は使えません ([...] は / の間で閉じます): {value!r}",
 }
 
 
-def _rel_path(value: object, name: str) -> str:
-    """リポジトリの root からの正規形の相対パス (glob を含んでよい) だけを受ける。規則は repo_paths が持つ。"""
+def _rel_path(value: object, name: str, shape=repo_paths.canonical_parts) -> str:
+    """リポジトリの root からの正規形の相対パスだけを受ける。規則は repo_paths の shape (glob なら glob_shape) が持つ。"""
     if not isinstance(value, str) or not value:
         raise ConfigError(f"{name} は空でない文字列にしてください: {value!r}")
     try:
-        repo_paths.canonical_parts(value)
+        shape(value)
     except repo_paths.PathShapeError as e:
         raise ConfigError(_PATH_MESSAGES[e.reason].format(name=name, value=value)) from None
     return value
 
 
+def _glob(value: object, name: str) -> str:
+    return _rel_path(value, name, repo_paths.glob_shape)
+
+
 def _file_rule(entry: object) -> FileRule:
     if isinstance(entry, str):
-        return FileRule(_rel_path(entry, "files の glob"), False)
+        return FileRule(_glob(entry, "files の glob"), False)
     if isinstance(entry, dict):
         unknown = set(entry) - {"glob", "search"}
         if unknown or "glob" not in entry:
@@ -96,7 +102,7 @@ def _file_rule(entry: object) -> FileRule:
         search = entry.get("search", False)
         if not isinstance(search, bool):
             raise ConfigError(f"files の search は真偽値にしてください: {entry!r}")
-        return FileRule(_rel_path(entry["glob"], "files の glob"), search)
+        return FileRule(_glob(entry["glob"], "files の glob"), search)
     raise ConfigError(f"files の項目は文字列か {{glob, search}} の mapping にしてください: {entry!r}")
 
 
@@ -128,7 +134,7 @@ def load_config(raw: object) -> Config:
 
     issues_glob = raw.get("issues_glob")
     if "issues_glob" in raw:
-        issues_glob = _rel_path(issues_glob, "issues_glob")
+        issues_glob = _glob(issues_glob, "issues_glob")
 
     registries: tuple[str, ...] = ()
     if "registries" in raw:

@@ -1,6 +1,7 @@
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
@@ -20,6 +21,15 @@ REJECT_PATHS = [
     ".git/**", "a/.GIT/config", "b/.Git/*", ".git", "a" + chr(0x00) + "b", "a/" + chr(0xD800) + ".md",
 ]
 ACCEPT_PATHS = ["docs/criteria.md", ".github/criteria.md", ".gitignore", "a/.gitx/b"]
+
+
+def glob_positions(v):
+    """glob を置ける設定の3か所。"""
+    return {
+        "files": valid(files=[v]),
+        "files mapping": valid(files=[{"glob": v, "search": True}]),
+        "issues_glob": valid(issues_glob=v),
+    }
 
 
 def valid(**overrides):
@@ -55,6 +65,33 @@ class Domains(unittest.TestCase):
         with self.assertRaises(ConfigError):
             load_config(valid(official_sources=["User.GitHub.IO"]))
 
+    def test_third_party_content_is_rejected_by_the_rule_that_owns_it(self):
+        # 利用者ごとにサブドメインや中身を置けるサービス。接尾辞の一覧が、接尾辞自身と配下を拒否する
+        for v in ("medium.com", "user.medium.com", "blogspot.com", "x.blogspot.com", "readthedocs.io",
+                  "proj.readthedocs.io", "archive.org", "web.archive.org", "translate.goog",
+                  "docs-example-org.translate.goog", "amazonaws.com", "s3.amazonaws.com",
+                  "bucket.s3.amazonaws.com", "googleapis.com", "storage.googleapis.com", "codeberg.page",
+                  "user.codeberg.page"):
+            with self.subTest(v=v), self.assertRaisesRegex(ConfigError, "第三者が中身を置けるサービスの領域"):
+                load_config(valid(official_sources=[v]))
+        # 誰でもリポジトリを置けるホスト。ホスト自身と親を拒否する
+        with self.assertRaisesRegex(ConfigError, "誰でも書き込める場所"):
+            load_config(valid(official_sources=["codeberg.org"]))
+        # 対照: ラベルの境界で照合している。誰でも書けるホストの公式の配下 (docs.) は通る
+        for v in ("notmedium.com", "medium.com.example.org", "myarchive.org", "docs.codeberg.org"):
+            with self.subTest(accept=v):
+                self.assertEqual(load_config(valid(official_sources=[v])).official_sources, (v,))
+
+    def test_parent_of_a_suffix_is_rejected(self):
+        # API はサブドメインを自動で含めるので、接尾辞の親を許すと接尾辞の配下まで許すことになる。
+        # 今の接尾辞の親はどれも TLD なので、多段の接尾辞を差し込んで親の規則だけを通す
+        with mock.patch("tech_briefing.config.DENY_SUFFIXES", ("bucket.example-cloud.test",)):
+            with self.assertRaisesRegex(ConfigError, "第三者が中身を置けるサービスの領域"):
+                load_config(valid(official_sources=["example-cloud.test"]))
+            # 対照: 親ではない兄弟は通る
+            self.assertEqual(load_config(valid(official_sources=["docs.example-cloud.test"])).official_sources,
+                             ("docs.example-cloud.test",))
+
     def test_empty_or_non_list_sources(self):
         for v in ([], "docs.python.org", None):
             with self.assertRaises(ConfigError, msg=repr(v)):
@@ -64,12 +101,12 @@ class Domains(unittest.TestCase):
 class Shape(unittest.TestCase):
     def test_full_config(self):
         c = load_config(valid(
-            files=["a/*.toml", {"glob": "b/**", "search": True}, {"glob": "c"}],
+            files=["a/*.toml", {"glob": "b/*", "search": True}, {"glob": "c"}],
             issues_glob="docs/issues/*", registries=["npm", "pypi"]))
         self.assertEqual(c, Config(
             criteria="docs/criteria.md",
             official_sources=("docs.python.org",),
-            files=(FileRule("a/*.toml", False), FileRule("b/**", True), FileRule("c", False)),
+            files=(FileRule("a/*.toml", False), FileRule("b/*", True), FileRule("c", False)),
             issues_glob="docs/issues/*",
             registries=("npm", "pypi")))
 
@@ -135,16 +172,28 @@ class Shape(unittest.TestCase):
         # ToolBox は正規形の相対パス (./ も空の segment も無い) に glob を当て、.git の中を見ない。
         # 正規形でない glob や .git を含む glob はどのファイルにも当たらず、検索が黙って0件になる
         for v in REJECT_PATHS:
-            with self.subTest(files=v):
-                with self.assertRaises(ConfigError):
-                    load_config(valid(files=[v]))
-            with self.subTest(files_mapping=v):
-                with self.assertRaises(ConfigError):
-                    load_config(valid(files=[{"glob": v, "search": True}]))
-            with self.subTest(issues_glob=v):
-                with self.assertRaises(ConfigError):
-                    load_config(valid(issues_glob=v))
+            for position, raw in glob_positions(v).items():
+                with self.subTest(v=v, position=position), self.assertRaises(ConfigError):
+                    load_config(raw)
         for v in ACCEPT_PATHS + [".github/workflows/*.yml", "docs/issues/*/issue.md"]:
+            with self.subTest(accept=v):
+                self.assertEqual(load_config(valid(files=[v], issues_glob=v)).issues_glob, v)
+
+    def test_globs_reject_recursive_wildcard_and_split_class(self):
+        # glob は segment ごとに当てるので * は / をまたがない。** は1段の * と同じ意味になり、意図した
+        # 深さのファイルに黙って当たらない。[...] の中の / は segment の区切りで割れて別の意味になる
+        # [ と [! の直後の ] はクラスの中身なので、[]/] も [!]/x] も / をまたぐ。2つ目以降の [ も見る
+        rejected = {
+            "b/**": "\\*\\*", "**/Cargo.toml": "\\*\\*", "a**b": "\\*\\*",
+            "[a/b]": "閉じていない", "x[/y]": "閉じていない", "[]/]": "閉じていない", "[!]/x]": "閉じていない",
+            "[]a/b]": "閉じていない", "[a]x[b/c]": "閉じていない", "[a][/]": "閉じていない", "a[b": "閉じていない",
+        }
+        for v, message in rejected.items():
+            for position, raw in glob_positions(v).items():
+                with self.subTest(v=v, position=position), self.assertRaisesRegex(ConfigError, message):
+                    load_config(raw)
+        # 対照: 段の数が決まった glob と、segment の中で閉じた文字クラスは通る
+        for v in ("crates/*/Cargo.toml", "a/[bc]/d", "x?y", "[!a]b", "[]]", "[!]]", "[a][b]"):
             with self.subTest(accept=v):
                 self.assertEqual(load_config(valid(files=[v], issues_glob=v)).issues_glob, v)
 

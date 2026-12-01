@@ -82,8 +82,11 @@ DENY_HOSTS = (
     "raw.githubusercontent.com",
     "gitlab.com",
     "bitbucket.org",
+    "codeberg.org",
 )
-# 配下のサブドメインを第三者が取得できるホスティングの接尾辞。接尾辞自身と配下をすべて拒否する
+# 配下のサブドメインや中身を第三者が置けるサービスの接尾辞。接尾辞自身と配下と親を拒否する
+# (API はサブドメインを自動で含めるので、親を許すと配下まで許すことになる)。
+# 一覧は網羅ではない。導入先が official_sources を選ぶときの最後の守りで、主の判断は導入の手順が持つ
 DENY_SUFFIXES = (
     "github.io",
     "githubusercontent.com",
@@ -91,4 +94,15 @@ DENY_SUFFIXES = (
     "pages.dev",
     "netlify.app",
     "vercel.app",
+    "codeberg.page",
+    "medium.com",
+    "blogspot.com",
+    "readthedocs.io",
+    # web.archive.org は任意のページの写しを、archive.org は利用者のアップロードを配る
+    "archive.org",
+    # <host>.translate.goog は任意のサイトを中継する
+    "translate.goog",
+    # バケットの名前がサブドメインやパスになる (s3.amazonaws.com・storage.googleapis.com)
+    "amazonaws.com",
+    "googleapis.com",
 )

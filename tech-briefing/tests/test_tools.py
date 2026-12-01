@@ -1,3 +1,5 @@
+import fnmatch
+import itertools
 import json
 import os
 import sys
@@ -10,11 +12,18 @@ from urllib.parse import urlsplit
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 from fakes import FakeFetcher, UnexpectedUrl  # noqa: E402
-from test_config import ACCEPT_PATHS, REJECT_PATHS, valid  # noqa: E402
+from test_config import ACCEPT_PATHS, REJECT_PATHS, glob_positions, valid  # noqa: E402
 from tech_briefing.config import REGISTRIES, Config, ConfigError, FileRule, load_config  # noqa: E402
 from tech_briefing.constants import WEB_FETCH_TOOL, WEB_SEARCH_TOOL  # noqa: E402
 from tech_briefing.protocols import FetchError  # noqa: E402
-from tech_briefing.repo_paths import GIT  # noqa: E402
+from tech_briefing.repo_paths import (  # noqa: E402
+    GIT,
+    UNCLOSED_CLASS,
+    PathShapeError,
+    _segments_match,
+    glob_match,
+    glob_shape,
+)
 from tech_briefing.tools import (  # noqa: E402
     _NAME_SHAPES,
     _PATH_MESSAGES,
@@ -30,6 +39,8 @@ from tech_briefing.tools import (  # noqa: E402
 )
 
 LIMIT = 100_000
+# * は / をまたがないので、「全部を許す」設定は置いたファイルの深さまで段を並べる
+EVERY_DEPTH = (FileRule("*", True), FileRule("*/*", True), FileRule("*/*/*", True))
 NPM = "https://registry.npmjs.org/"
 CRATES = "https://crates.io/api/v1/crates/"
 PYPI = "https://pypi.org/pypi/"
@@ -127,7 +138,7 @@ class ReadFile(RepoCase):
     def test_rejects_git_dir_even_under_broad_glob(self):
         # .git/config には checkout の認証情報が残りうるので、glob が広くても読ませない
         self.write(".git/config", "extraheader = AUTHORIZATION: token\n")
-        b = self.box(config(files=(FileRule("*", True),)))
+        b = self.box(config(files=EVERY_DEPTH))
         self.assertTrue(b.call("read_file", {"path": ".git/config"}).startswith(ERROR_PREFIX))
         out = b.call("search_files", {"term": "AUTHORIZATION"})
         self.assertNotIn(".git/config", out)
@@ -145,7 +156,7 @@ class ReadFile(RepoCase):
         }
         for rel, text in planted.items():
             self.write(rel, text)
-        b = self.box(config(files=(FileRule("*", True),)))
+        b = self.box(config(files=EVERY_DEPTH))
         # .GIT/config は大小を区別する FS では存在しないパスなので、そこでは名前の規則だけを確かめることになる
         for path in ("a/.GIT/config", "b/.Git/HEAD", "c/.git", ".GIT/config"):
             with self.subTest(read=path):
@@ -159,19 +170,77 @@ class ReadFile(RepoCase):
         self.assertNotIn("token", out)
 
 
+class GlobSegments(RepoCase):
+    """files と issues_glob の * は / をまたがない。読み取りと2つの検索が同じ照合を通る。"""
+
+    def setUp(self):
+        super().setUp()
+        self.write("docs/sub/deep.md", "deep lodash\n")
+
+    def test_read_does_not_cross_slash(self):
+        b = self.box(config(files=(FileRule("docs/*.md", False),)))
+        self.assertEqual(b.call("read_file", {"path": "docs/criteria.md"}), "lodash は使っている\n")
+        out = b.call("read_file", {"path": "docs/sub/deep.md"})
+        self.assertTrue(out.startswith(ERROR_PREFIX), out)
+        self.assertNotIn("deep lodash", out)
+
+    def test_searches_do_not_cross_slash(self):
+        b = self.box(config(files=(FileRule("docs/*.md", True),), issues_glob="docs/*.md"))
+        out = b.call("search_files", {"term": "lodash"})
+        self.assertTrue(out.startswith("検索したファイル: 1件、当たった行: 1件"), out)
+        self.assertNotIn("deep", out)
+        self.assertEqual(b.call("search_issues", {"term": "deep"}), "検索した Issue: 1件、当たった Issue: 0件")
+
+
+def _words(alphabet, longest):
+    for n in range(1, longest + 1):
+        yield from ("".join(w) for w in itertools.product(alphabet, repeat=n))
+
+
+class GlobMatchOnlyNarrows(unittest.TestCase):
+    """照合は fnmatch より狭い向きにしか動かない (読める範囲を広げない)。"""
+
+    def test_shaped_globs_match_segments_only_within_fnmatch(self):
+        # glob_match は fnmatch との積なので構造上も超えない。ここでは glob_shape を通った glob に segment ごとの
+        # 照合だけを当て、文字クラスが / をまたぐ形を拒否していることを確かめる。字母と長さの都合で、総当たりが
+        # 縛るのは [ の直後の ] の形まで。[! の直後の ] と、2つ目以降の [ は test_config の拒否の表が縛る
+        checked = rejected = 0
+        paths = list(_words("a/[]", 4))
+        for pattern in _words("a/[]!*", 5):
+            try:
+                glob_shape(pattern)
+            except PathShapeError as e:
+                rejected += e.reason == UNCLOSED_CLASS
+                continue
+            for path in paths:
+                if _segments_match(path, pattern):
+                    checked += 1
+                    self.assertTrue(fnmatch.fnmatchcase(path, pattern), (path, pattern))
+        # 総当たりが空振りしていない対照: 当たった組と、閉じない [ で拒否した glob が十分にある
+        self.assertGreater(checked, 100)
+        self.assertGreater(rejected, 100)
+
+    def test_matches_segment_by_segment(self):
+        self.assertTrue(glob_match("crates/core/Cargo.toml", "crates/*/Cargo.toml"))
+        self.assertFalse(glob_match("crates/a/b/Cargo.toml", "crates/*/Cargo.toml"))
+        self.assertFalse(glob_match("docs/x.md", "*"))
+        self.assertTrue(glob_match("package.json", "*"))
+
+    def test_stays_within_fnmatch_even_for_unshaped_globs(self):
+        # glob_shape を迂回した glob でも、パス全体の fnmatch との積なので広がらない。
+        # []/] は segment ごとには "[]" と "]" で、fnmatch では ] か / の1文字のクラス
+        self.assertTrue(_segments_match("[]/]", "[]/]"))
+        self.assertFalse(glob_match("[]/]", "[]/]"))
+
+
 class SharedPathRule(RepoCase):
     """設定の criteria・files・issues_glob と read_file の path が、同じ正規形の規則で受け、同じ規則で拒む。"""
 
     def config_positions(self, v):
-        return {
-            "criteria": valid(criteria=v),
-            "files": valid(files=[v]),
-            "files mapping": valid(files=[{"glob": v, "search": True}]),
-            "issues_glob": valid(issues_glob=v),
-        }
+        return {"criteria": valid(criteria=v), **glob_positions(v)}
 
     def test_rejected_everywhere(self):
-        b = self.box(config(files=(FileRule("*", True),)))
+        b = self.box(config(files=EVERY_DEPTH))
         for v in REJECT_PATHS:
             for position, raw in self.config_positions(v).items():
                 with self.subTest(v=v, position=position):
@@ -184,7 +253,7 @@ class SharedPathRule(RepoCase):
                 self.assertTrue(out.startswith(ERROR_PREFIX), out)
 
     def test_accepted_everywhere(self):
-        b = self.box(config(files=(FileRule("*", True),)))
+        b = self.box(config(files=EVERY_DEPTH))
         for v in ACCEPT_PATHS:
             self.write(v, f"中身 {v}\n")
             for position, raw in self.config_positions(v).items():
@@ -224,15 +293,16 @@ class SearchFiles(RepoCase):
     def test_git_dir_under_broad_glob_is_skipped_without_failing(self):
         # 走査は .git を除くので、glob が .git の下に当たっても検索は誤りにならずに続く
         self.write(".git/config", "extraheader = AUTHORIZATION: token\n")
-        b = self.box(config(files=(FileRule("*", True),), issues_glob="*"))
+        b = self.box(config(files=EVERY_DEPTH, issues_glob="*/*"))
         # 数えるのは RepoCase のふつうのファイル (package.json・Cargo.lock・docs/criteria.md・secret.txt) だけ
         self.assertEqual(b.call("search_files", {"term": "AUTHORIZATION"}), "検索したファイル: 4件、当たった行: 0件")
-        self.assertEqual(b.call("search_issues", {"term": "AUTHORIZATION"}), "検索した Issue: 4件、当たった Issue: 0件")
+        # issues_glob の */* は .git/config と docs/criteria.md に当たり、数えるのは docs/criteria.md だけ
+        self.assertEqual(b.call("search_issues", {"term": "AUTHORIZATION"}), "検索した Issue: 1件、当たった Issue: 0件")
 
     def test_search_refuses_git_paths_even_if_the_walk_returns_them(self):
         # .git の守りは読み手 (repo_paths.read_regular) の正規形の規則が持つ。走査の除外が抜けても中身は読まない
         self.write(".git/config", "extraheader = AUTHORIZATION: token\n")
-        b = self.box(config(files=(FileRule("*", True),), issues_glob="*"))
+        b = self.box(config(files=EVERY_DEPTH, issues_glob="*/*"))
         for walked in ([".git/config"], [".GIT/config"]):
             for tool in ("search_files", "search_issues"):
                 with self.subTest(tool=tool, walked=walked):
