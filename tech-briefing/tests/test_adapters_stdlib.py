@@ -60,6 +60,28 @@ def headers_of(req) -> dict[str, str]:
     return {k.casefold(): v for k, v in req.header_items()}
 
 
+class ClosableHTTPError(urllib.error.HTTPError):
+    """閉じられたかを覚える HTTPError。HTTPError は一時ファイルを持ち、閉じずに捨てると ResourceWarning が出る
+    (Python 3.15.0、2026-11-25 確認)。捨てられた HTTPError は GC が片付けるときにも閉じられるので、テストは
+    参照を握ったまま、アダプタが閉じたかを見る。"""
+
+    def close(self):
+        self.closed = True
+        super().close()
+
+
+def raising_http_error(code):
+    raised = []
+
+    def failing(req, timeout=None):
+        err = ClosableHTTPError(req.full_url, code, "error", {}, None)
+        err.closed = False
+        raised.append(err)
+        raise err
+
+    return failing, raised
+
+
 class Redirects(unittest.TestCase):
     def test_opener_refuses_redirects(self):
         handlers = http_common.opener().handlers
@@ -120,17 +142,12 @@ class GitHubRestGuards(unittest.TestCase):
         self.assertEqual(timeout, self.gh.GITHUB_TIMEOUT_SECONDS)
         self.assertEqual(self.recorder.responses[0].read_limits, [self.gh.MAX_PAGE_BYTES + 1])
 
-    def test_http_error_becomes_fetch_error_with_status(self):
-        def failing(req, timeout=None):
-            err = urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
-            # HTTPError は一時ファイルを持ち、閉じずに捨てると ResourceWarning が出る (Python 3.15.0、2026-11-25 確認)
-            self.addCleanup(err.close)
-            raise err
-
-        self.recorder.open = failing
+    def test_http_error_becomes_fetch_error_with_status_and_is_closed(self):
+        self.recorder.open, raised = raising_http_error(404)
         with self.assertRaises(FetchError) as cm:
             self.rest.comments(7)
         self.assertEqual(cm.exception.status, 404)
+        self.assertEqual([e.closed for e in raised], [True])
 
 
 class FetcherGuards(unittest.TestCase):
@@ -160,6 +177,13 @@ class FetcherGuards(unittest.TestCase):
         self.assertIn("user-agent", sent)
         self.assertEqual(timeout, self.fe.FETCH_TIMEOUT_SECONDS)
         self.assertEqual(self.recorder.responses[0].read_limits, [self.fe.MAX_BYTES + 1])
+
+    def test_http_error_becomes_fetch_error_with_status_and_is_closed(self):
+        self.recorder.open, raised = raising_http_error(404)
+        with self.assertRaises(FetchError) as cm:
+            self.fetcher.get_json("https://api.osv.dev/v1/vulns/CVE-1999-9999999")
+        self.assertEqual(cm.exception.status, 404)
+        self.assertEqual([e.closed for e in raised], [True])
 
 
 if __name__ == "__main__":

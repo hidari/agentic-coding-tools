@@ -14,8 +14,9 @@ from tech_briefing.protocols import FetchError
 from tech_briefing.wire import read_json_limited
 
 FETCH_TIMEOUT_SECONDS = 20
-# 道具の結果は tools の側でさらに切るので、ここは通信の天井 (registry の metadata の大きいものが入る大きさ)
-MAX_BYTES = 5 * 1024 * 1024
+# 道具の結果は tools の側でさらに切るので、ここは通信の天井。PyPI の JSON は全部の版を含み、大きいものは
+# 約6MB ある (sqlalchemy、2026-12-01)。tests/real_contract.py がその標本で天井を確かめる
+MAX_BYTES = 16 * 1024 * 1024
 
 
 class UrllibFetcher:
@@ -32,6 +33,8 @@ class UrllibFetcher:
         except FetchError:
             raise
         except urllib.error.HTTPError as e:
+            # HTTPError は応答の本文の一時ファイルを持つので、捨てる前に閉じる (閉じないと ResourceWarning が出る)
+            e.close()
             raise FetchError(f"HTTP {e.code}", e.code) from None
         except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:
             # URLError は接続の失敗、HTTPException と OSError (TimeoutError を含む) は読み取りの途中の失敗、

@@ -43,6 +43,8 @@ class GitHubRest:
             with self._opener.open(req, timeout=GITHUB_TIMEOUT_SECONDS) as resp:
                 return wire.read_json_limited(resp, MAX_PAGE_BYTES), resp.headers.get("Link")
         except urllib.error.HTTPError as e:
+            # HTTPError は応答の本文の一時ファイルを持つので、捨てる前に閉じる (閉じないと ResourceWarning が出る)
+            e.close()
             raise FetchError(f"GitHub の API が HTTP {e.code} を返しました: {method} {url}", e.code) from None
 
     def _get_page(self, url: str) -> tuple[object, str | None]:

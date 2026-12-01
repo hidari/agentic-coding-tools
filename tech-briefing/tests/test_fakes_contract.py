@@ -12,7 +12,8 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from fakes import BLOCK_TYPES, STOP_REASONS, USAGE_KEYS, FakeGitHub, FakeMessages  # noqa: E402
+import registry_contract as rc  # noqa: E402
+from fakes import BLOCK_TYPES, STOP_REASONS, USAGE_KEYS, FakeFetcher, FakeGitHub, FakeMessages  # noqa: E402
 from tech_briefing import triage, wire  # noqa: E402
 from tech_briefing.constants import BOT_LOGIN, MARKER  # noqa: E402
 from tech_briefing.protocols import CommentRef, FetchError, IssueRef  # noqa: E402
@@ -205,3 +206,33 @@ class FakeMessagesShape(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RegistryContractOnFake(unittest.TestCase):
+    """実物の側 (real_contract.py) と同じ assert を、実物の応答の形を写した Fake に当てる。"""
+
+    def setUp(self):
+        self.fetcher = FakeFetcher(rc.FAKE_RESPONSES)
+        self.box = rc.toolbox(self.fetcher)
+
+    def test_registry_metadata(self):
+        for eco, pkg in rc.REGISTRY_SAMPLES:
+            with self.subTest(eco=eco, pkg=pkg):
+                rc.assert_registry_metadata(self, self.box, eco, pkg)
+
+    def test_advisory(self):
+        for aid in rc.ADVISORY_SAMPLES:
+            with self.subTest(aid=aid):
+                rc.assert_advisory(self, self.box, aid)
+
+    def test_release_notes(self):
+        rc.assert_release_notes(self, self.box, *rc.RELEASE_SAMPLE)
+
+    def test_every_fake_response_is_requested(self):
+        # 写しに使われない応答が残ると、契約が見ていない欄を Fake だけが持つ形になる
+        for eco, pkg in rc.REGISTRY_SAMPLES:
+            rc.assert_registry_metadata(self, self.box, eco, pkg)
+        for aid in rc.ADVISORY_SAMPLES:
+            rc.assert_advisory(self, self.box, aid)
+        rc.assert_release_notes(self, self.box, *rc.RELEASE_SAMPLE)
+        self.assertEqual(set(self.fetcher.requested), set(rc.FAKE_RESPONSES))

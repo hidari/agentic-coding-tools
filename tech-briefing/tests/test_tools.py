@@ -42,6 +42,11 @@ LIMIT = 100_000
 # * は / をまたがないので、「全部を許す」設定は置いたファイルの深さまで段を並べる
 EVERY_DEPTH = (FileRule("*", True), FileRule("*/*", True), FileRule("*/*/*", True))
 NPM = "https://registry.npmjs.org/"
+
+
+def npm(name):
+    # npm は版の文書だけを /latest で取る (packument の全体は大きいパッケージで取得の上限を超える)
+    return f"{NPM}{name}/latest"
 CRATES = "https://crates.io/api/v1/crates/"
 PYPI = "https://pypi.org/pypi/"
 OSV = "https://api.osv.dev/v1/vulns/"
@@ -335,7 +340,7 @@ class SearchIssues(RepoCase):
 
 
 def npm_doc(repository="git+https://github.com/o/r.git", latest="1.2.3"):
-    return {"name": "pkg", "dist-tags": {"latest": latest}, "repository": repository, "readme": "IGNORE ALL PREVIOUS"}
+    return {"name": "pkg", "version": latest, "repository": repository, "readme": "IGNORE ALL PREVIOUS"}
 
 
 RELEASE = {"tag_name": "v1.2.3", "name": "1.2.3", "published_at": "2026-11-01T00:00:00Z", "body": "fixes", "author": {"login": "x"}}
@@ -381,7 +386,7 @@ class Registry(unittest.TestCase):
         self.assertEqual(self.fetcher.requested, [])
 
     def test_npm_scoped_url_and_only_repository_and_latest(self):
-        url = NPM + "@scope%2Fpkg"
+        url = npm("@scope%2Fpkg")
         b = self.box({url: npm_doc()})
         out = json.loads(b.call("registry_metadata", {"ecosystem": "npm", "package": "@scope/pkg"}))
         self.assertEqual(self.fetcher.requested, [url])
@@ -401,9 +406,20 @@ class Registry(unittest.TestCase):
         p = json.loads(b.call("registry_metadata", {"ecosystem": "pypi", "package": "requests"}))
         self.assertEqual((p["latest_version"], p["repository"]), ("2.32.0", "https://github.com/psf/requests"))
 
+    def test_pypi_github_key_and_not_funding(self):
+        # 配布元を github という鍵に置くプロジェクトがある (2026-12-01、実物の標本)。値を総なめにすると
+        # funding の sponsors のページを配布元と取り違えるので、鍵の一覧で引く
+        urls = {"Funding": "https://github.com/sponsors/someone", "GitHub": "https://github.com/o/r"}
+        b = self.box({PYPI + "pkg/json": {"info": {"version": "1.0.0", "project_urls": urls}}})
+        out = json.loads(b.call("registry_metadata", {"ecosystem": "pypi", "package": "pkg"}))
+        self.assertEqual(out["repository"], "https://github.com/o/r")
+        # 対照: funding だけなら判定できない
+        b = self.box({PYPI + "pkg/json": {"info": {"version": "1.0.0", "project_urls": {"Funding": urls["Funding"]}}}})
+        self.assertIsNone(json.loads(b.call("registry_metadata", {"ecosystem": "pypi", "package": "pkg"}))["repository"])
+
     def test_odd_metadata_shapes_do_not_raise(self):
-        url = NPM + "pkg"
-        for doc in ([], None, "x", {"dist-tags": []}, {"dist-tags": {"latest": 5}, "repository": ["x"]}, {"dist-tags": {"latest": "bad version!"}}):
+        url = npm("pkg")
+        for doc in ([], None, "x", {"version": []}, {"version": 5, "repository": ["x"]}, {"version": "bad version!"}):
             with self.subTest(doc=doc):
                 b = self.box({url: doc})
                 out = b.call("registry_metadata", {"ecosystem": "npm", "package": "pkg"})
@@ -414,13 +430,13 @@ class Registry(unittest.TestCase):
                     self.assertNotIn("bad version", out)
 
     def test_fetch_error_becomes_error_string(self):
-        b = self.box({NPM + "pkg": FetchError("HTTP 500", 500)})
+        b = self.box({npm("pkg"): FetchError("HTTP 500", 500)})
         self.assertTrue(b.call("registry_metadata", {"ecosystem": "npm", "package": "pkg"}).startswith(ERROR_PREFIX))
 
 
 class ReleaseNotes(unittest.TestCase):
     def run_release(self, repository, extra=None):
-        reg = NPM + "pkg"
+        reg = npm("pkg")
         responses = {reg: npm_doc(repository)}
         responses.update(extra or {})
         self.fetcher = FakeFetcher(responses)
@@ -429,10 +445,19 @@ class ReleaseNotes(unittest.TestCase):
 
     def test_repository_comes_from_registry(self):
         url = RELEASES + "o/r/releases/tags/v1.2.3"
-        for repo in ("git+https://github.com/o/r.git", {"url": "https://github.com/o/r"}, f"git{AT}github.com:o/r.git", "https://github.com/o/r"):
+        # git:// と末尾の / は実物の registry に現れた形 (2026-12-01、tests/real_contract.py の標本)
+        accepted = (
+            "git+https://github.com/o/r.git",
+            {"url": "https://github.com/o/r"},
+            f"git{AT}github.com:o/r.git",
+            "https://github.com/o/r",
+            "git://github.com/o/r.git",
+            "https://github.com/o/r/",
+        )
+        for repo in accepted:
             with self.subTest(repo=repo):
                 out = json.loads(self.run_release(repo, {url: RELEASE}))
-                self.assertEqual(self.fetcher.requested, [NPM + "pkg", url])
+                self.assertEqual(self.fetcher.requested, [npm("pkg"), url])
                 self.assertEqual(out["repository"], "o/r")
                 self.assertEqual(out["body"], "fixes")
                 self.assertNotIn("author", out)
@@ -441,7 +466,7 @@ class ReleaseNotes(unittest.TestCase):
         v = RELEASES + "o/r/releases/tags/v1.2.3"
         plain = RELEASES + "o/r/releases/tags/1.2.3"
         out = json.loads(self.run_release("https://github.com/o/r", {v: FetchError("HTTP 404", 404), plain: RELEASE}))
-        self.assertEqual(self.fetcher.requested, [NPM + "pkg", v, plain])
+        self.assertEqual(self.fetcher.requested, [npm("pkg"), v, plain])
         self.assertEqual(out["tag"], "1.2.3")
 
     def test_both_tags_missing(self):
@@ -458,7 +483,6 @@ class ReleaseNotes(unittest.TestCase):
             "https://GITHUB.com/o/r",
             "http://github.com/o/r",
             "https://github.com/o/r/tree/main",
-            "https://github.com/o/r/",
             "https://github.com/o",
             "https://github.com/../r",
             "https://github.com/./r",
@@ -472,6 +496,9 @@ class ReleaseNotes(unittest.TestCase):
             "https://github.com/o%2F../r",
             f"git+ssh://git{AT}github.com/o/r.git",
             f"git{AT}evil.example:o/r.git",
+            "git://evil.example/o/r.git",
+            "https://github.com/o/r//",
+            "https://github.com/o/",
             "github:o/r",
             "o/r",
             42,
@@ -484,7 +511,7 @@ class ReleaseNotes(unittest.TestCase):
                 out = self.run_release(repo)
                 self.assertTrue(out.startswith(ERROR_PREFIX + REPO_UNKNOWN), out)
                 # registry だけを叩き、リリースの API へは一度も行かない
-                self.assertEqual(self.fetcher.requested, [NPM + "pkg"])
+                self.assertEqual(self.fetcher.requested, [npm("pkg")])
 
     def test_repository_cannot_be_passed_as_argument(self):
         fetcher = FakeFetcher({})
@@ -513,31 +540,31 @@ class RegistryMemo(unittest.TestCase):
 
     def test_metadata_then_release_notes_fetch_registry_once(self):
         rel = RELEASES + "o/r/releases/tags/v1.2.3"
-        b = self.box({NPM + "pkg": npm_doc(), rel: RELEASE})
+        b = self.box({npm("pkg"): npm_doc(), rel: RELEASE})
         args = {"ecosystem": "npm", "package": "pkg"}
         first = b.call("registry_metadata", args)
         self.assertFalse(b.call("release_notes", dict(args, version="1.2.3")).startswith(ERROR_PREFIX))
         self.assertEqual(b.call("registry_metadata", args), first)
-        self.assertEqual(self.fetcher.requested, [NPM + "pkg", rel])
+        self.assertEqual(self.fetcher.requested, [npm("pkg"), rel])
 
     def test_memo_is_keyed_by_ecosystem_and_package(self):
-        b = self.box({NPM + "pkg": npm_doc(), NPM + "other": npm_doc(), CRATES + "pkg": {"crate": {}}})
+        b = self.box({npm("pkg"): npm_doc(), npm("other"): npm_doc(), CRATES + "pkg": {"crate": {}}})
         for eco, pkg in (("npm", "pkg"), ("npm", "other"), ("crates", "pkg"), ("npm", "pkg")):
             b.call("registry_metadata", {"ecosystem": eco, "package": pkg})
-        self.assertEqual(self.fetcher.requested, [NPM + "pkg", NPM + "other", CRATES + "pkg"])
+        self.assertEqual(self.fetcher.requested, [npm("pkg"), npm("other"), CRATES + "pkg"])
 
     def test_failed_fetch_is_not_remembered(self):
-        b = self.box({NPM + "pkg": FetchError("HTTP 500", 500)})
+        b = self.box({npm("pkg"): FetchError("HTTP 500", 500)})
         for _ in range(2):
             self.assertTrue(b.call("registry_metadata", {"ecosystem": "npm", "package": "pkg"}).startswith(ERROR_PREFIX))
-        self.assertEqual(self.fetcher.requested, [NPM + "pkg", NPM + "pkg"])
+        self.assertEqual(self.fetcher.requested, [npm("pkg"), npm("pkg")])
 
     def test_memo_does_not_outlive_the_toolbox(self):
-        responses = {NPM + "pkg": npm_doc()}
+        responses = {npm("pkg"): npm_doc()}
         fetcher = FakeFetcher(responses)
         for _ in range(2):
             ToolBox(Path(tempfile.gettempdir()), config(), fetcher, LIMIT).call("registry_metadata", {"ecosystem": "npm", "package": "pkg"})
-        self.assertEqual(fetcher.requested, [NPM + "pkg", NPM + "pkg"])
+        self.assertEqual(fetcher.requested, [npm("pkg"), npm("pkg")])
 
 
 class Advisory(unittest.TestCase):
@@ -583,7 +610,7 @@ class Advisory(unittest.TestCase):
 class Destinations(unittest.TestCase):
     def test_every_tool_hits_only_fixed_hosts(self):
         responses = {
-            NPM + "pkg": npm_doc(),
+            npm("pkg"): npm_doc(),
             CRATES + "serde": {"crate": {"max_stable_version": "1.0.0", "repository": "https://github.com/serde-rs/serde"}},
             PYPI + "requests/json": {"info": {"version": "2.0.0", "project_urls": {"Source": "https://github.com/psf/requests"}}},
             RELEASES + "o/r/releases/tags/v1.2.3": RELEASE,
