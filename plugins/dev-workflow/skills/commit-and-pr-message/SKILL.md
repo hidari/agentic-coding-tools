@@ -141,7 +141,7 @@ rc 1 のときに従う。
 
 `<repo>/.cache/commit-<slug>.txt` に **Write ツールで**書く。`cat <<EOF` の heredoc は使わない。引用しない heredoc では `$` とバッククォートが展開され、書いた中身と違うものがファイルに入りうる。コマンド文字列を検査する hook がある環境では、heredoc の中身もコマンド文字列として検査されて止められうる (「なぜファイル経由なのか」節)。
 
-`<repo>` はコミット対象のリポジトリのルートで、`git rev-parse --show-toplevel` で解決する (利用者の環境にグローバルな CLAUDE.md があれば、置き場のルールはそこが持つ)。`<slug>` は対象を一意に指す短い識別子にする (`commit-readme.txt` / `comment-pr4.md` / `notes-v0.7.0.md` のように、ファイル名だけで何の本文か読めること)。
+`<repo>` はコミット対象のリポジトリのルートで、`git rev-parse --show-toplevel` で解決する。置き場は利用者の環境の書き捨ての既定 (セッションの scratchpad など) にかかわらず `<repo>/.cache/` に固定する。渡すコマンドが cwd からの相対パスで読み、検査に渡すパスと渡すパスを同じ文字列に揃えるため。`.cache/` は ignore されている前提で、されていないリポジトリでは使う前に ignore へ足す。渡して載ったことを確かめたファイルは消す。`<slug>` は対象を一意に指す短い識別子にする (`commit-readme.txt` / `comment-pr4.md` / `notes-v0.7.0.md` のように、ファイル名だけで何の本文か読めること)。
 
 名前が決め打ちなので、前回の実行で作ったファイルが残っていることがある。Write する前に存在を確認し、自分が作った残骸なら上書きしてよい。別物なら slug を変える。
 
@@ -211,5 +211,5 @@ test -s .cache/pr-<slug>.title && gh pr create --body-file .cache/pr-<slug>.md -
 
 ## 関連 CLAUDE.md ルール
 
-- 利用者の環境のグローバルな CLAUDE.md とそこが指す参照ファイル (あれば): push のルール / 一時ファイルの置き場 / prefix の一覧
+- 利用者の環境のグローバルな CLAUDE.md とそこが指す参照ファイル (あれば): push のルール / prefix の一覧
 - 各プロジェクトの `CLAUDE.md`: `gh pr create` のフラグと PR 確認手順
